@@ -10,6 +10,7 @@ namespace DMA;
 
 use Contao\Controller;
 use Contao\Database;
+use Contao\DC_Table;
 use Contao\Input;
 
 /**
@@ -38,7 +39,7 @@ class DmaSimpleGridDcaCallbacks extends Controller
 
     public function adjustSettingsPalettesString(): void
     {
-        $GLOBALS['TL_DCA']['tl_settings']['palettes']['default'] .= ";{dma_simplegrid_legend},dmaSimpleGridType";
+        $GLOBALS['TL_DCA']['tl_settings']['palettes']['default'] .= ";{dma_simplegrid_legend},dmaSimpleGridType,dmaSimpleGrid_hideLegacyElements";
 
         if (DmaSimpleGrid::getConfigData('hasColumns')) {
             $GLOBALS['TL_DCA']['tl_settings']['palettes']['default'] .= ",dmaSimpleGrid_useColumns";
@@ -108,22 +109,57 @@ class DmaSimpleGridDcaCallbacks extends Controller
         }
 
         if ($dc->__get('table') === 'tl_content') {
+            if ($GLOBALS['TL_CONFIG']['dmaSimpleGrid_hideLegacyElements'] ?? false) {
+                $callback = $GLOBALS['TL_DCA']['tl_content']['fields']['type']['options_callback'];
+                $GLOBALS['TL_DCA']['tl_content']['fields']['type']['options_callback'] = static function (DC_Table $dc) use ($callback): array {
+                    $options = is_array($callback)
+                        ? self::importStatic($callback[0])->{$callback[1]}($dc)
+                        : $callback($dc);
+
+                    // Keep the current type selectable when editing an existing legacy element.
+                    $hiddenTypes = array_diff([
+                        'dma_simplegrid_wrapper_start',
+                        'dma_simplegrid_wrapper_stop',
+                        'dma_simplegrid_row_start',
+                        'dma_simplegrid_row_stop',
+                        'dma_simplegrid_column_start',
+                        'dma_simplegrid_column_stop',
+                    ], [$dc->getCurrentRecord()['type'] ?? null]);
+
+                    if (isset($options['dma_simplegrid'])) {
+                        $options['dma_simplegrid'] = array_values(array_diff($options['dma_simplegrid'], $hiddenTypes));
+                    }
+
+                    return $options;
+                };
+            }
+
+            if ($dc instanceof DC_Table
+                && $dc->parentTable === 'tl_content'
+                && $dc->currentPid
+                && ($dc->getCurrentRecord($dc->currentPid, 'tl_content')['type'] ?? null) === 'dma_simplegrid_column'
+            ) {
+                $strDmaSimpleGridPaletteString = '';
+            }
+
             if (!DmaSimpleGrid::getConfigData('hasRows')) {
+                unset($GLOBALS['TL_CTE']['dma_simplegrid']['dma_simplegrid_row']);
                 unset($GLOBALS['TL_CTE']['dma_simplegrid']['dma_simplegrid_row_start']);
                 unset($GLOBALS['TL_CTE']['dma_simplegrid']['dma_simplegrid_row_stop']);
             }
 
             if (!DmaSimpleGrid::getConfigData('hasWrapper')) {
+                unset($GLOBALS['TL_CTE']['dma_simplegrid']['dma_simplegrid_wrapper']);
                 unset($GLOBALS['TL_CTE']['dma_simplegrid']['dma_simplegrid_wrapper_start']);
                 unset($GLOBALS['TL_CTE']['dma_simplegrid']['dma_simplegrid_wrapper_stop']);
             }
 
-            $arrNotSupportedOrUsefulElements = ['module', 'dma_simplegrid_row_start', 'dma_simplegrid_wrapper_start'];
+            $arrNotSupportedOrUsefulElements = ['module', 'dma_simplegrid_row', 'dma_simplegrid_row_start', 'dma_simplegrid_wrapper', 'dma_simplegrid_wrapper_start'];
 
             foreach ($GLOBALS['TL_DCA']['tl_content']['palettes'] as $k => $palette) {
                 $strDmaSimpleGridPaletteStringOnce = $strDmaSimpleGridPaletteString;
 
-                if (!is_array($palette) && str_contains($palette, 'cssID') && !in_array($k, $arrNotSupportedOrUsefulElements)) {
+                if ($strDmaSimpleGridPaletteString !== '' && !is_array($palette) && str_contains($palette, 'cssID') && !in_array($k, $arrNotSupportedOrUsefulElements)) {
                     $GLOBALS['TL_DCA']['tl_content']['palettes'][$k] = str_replace(
                         '{invisible_legend',
                         '{dma_simplegrid_legend}' . $strDmaSimpleGridPaletteStringOnce . ';{invisible_legend',
@@ -131,7 +167,7 @@ class DmaSimpleGridDcaCallbacks extends Controller
                     );
                 }
 
-                if ($k === 'dma_simplegrid_row_start') {
+                if (in_array($k, ['dma_simplegrid_row', 'dma_simplegrid_row_start'], true)) {
                     $strRowStartFields = '';
 
                     if (($GLOBALS['TL_CONFIG']['dmaSimpleGrid_useBlockGrid'] ?? false) && DmaSimpleGrid::getConfigData('hasBlockGrid')) {
@@ -156,7 +192,7 @@ class DmaSimpleGridDcaCallbacks extends Controller
 
                 }
 
-                if ($k === 'dma_simplegrid_wrapper_start') {
+                if (in_array($k, ['dma_simplegrid_wrapper', 'dma_simplegrid_wrapper_start'], true)) {
                     if (($GLOBALS['TL_CONFIG']['dmaSimpleGrid_useAdditionalWrapperClasses'] ?? false)
                         && isset($this->arrConfigData['config']['additional-classes'])
                         && isset($this->arrConfigData['config']['additional-classes']['wrapper'])

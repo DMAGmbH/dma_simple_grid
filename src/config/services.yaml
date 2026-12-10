@@ -4,3 +4,13 @@ services:
 
   Dma\SimpleGrid\Twig\SimpleGridClassesExtension:
     tags: [twig.extension]
+
+  Dma\SimpleGrid\EventListener\GridRecordLabelListener: ~
+
+  Dma\SimpleGrid\Controller\ContentElement\RowController: ~
+
+  Dma\SimpleGrid\Controller\ContentElement\ColumnController: ~
+
+  Dma\SimpleGrid\Controller\ContentElement\WrapperController: ~
+
+  Dma\SimpleGrid\Controller\ContentElement\LegacyGridController: ~

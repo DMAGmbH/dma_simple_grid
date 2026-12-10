@@ -182,7 +182,7 @@ class DmaSimpleGrid
             }
         }
 
-        if (count($arrConfiguredClasses) > 0 || (isset($arrTemplateData['type']) && $arrTemplateData['type'] === 'dma_simplegrid_column_start')) {
+        if (count($arrConfiguredClasses) > 0 || in_array($arrTemplateData['type'] ?? null, ['dma_simplegrid_column_start', 'dma_simplegrid_column'], true)) {
             if (isset(static::$arrCache['grid']['config']['column-class']) && static::$arrCache['grid']['config']['column-class']) {
                 ArrayUtil::arrayInsert($arrConfiguredClasses, 0, static::$arrCache['grid']['config']['column-class']);
             }
@@ -199,19 +199,77 @@ class DmaSimpleGrid
 
 
 
-    public static function getSimpleGridInfos($arrRow): string
+    public static function getWrapperClasses(array $arrTemplateData): string
+    {
+        $arrConfigData = self::getData();
+        $strClasses = $arrConfigData['config']['wrapper-class'] ?? '';
+
+        if (($GLOBALS['TL_CONFIG']['dmaSimpleGrid_useAdditionalWrapperClasses'] ?? false)
+            && ($arrConfigData['config']['additional-classes']['wrapper'] ?? false)
+            && ($arrTemplateData['dma_simplegrid_additionalwrapperclasses'] ?? false)
+        ) {
+            foreach (StringUtil::deserialize($arrTemplateData['dma_simplegrid_additionalwrapperclasses'], true) as $strClassKey) {
+                $strClasses .= ' ' . $strClassKey;
+            }
+        }
+
+        return trim($strClasses);
+    }
+
+    public static function getRowClasses(array $arrTemplateData): string
+    {
+        $arrConfigData = self::getData();
+        $arrConfiguredClasses = [];
+
+        if (($GLOBALS['TL_CONFIG']['dmaSimpleGrid_useBlockGrid'] ?? false) && ($arrTemplateData['dma_simplegrid_blocksettings'] ?? false)) {
+            $arrBlockSettings = StringUtil::deserialize($arrTemplateData['dma_simplegrid_blocksettings'], true);
+            if (count($arrBlockSettings) === 1) {
+                $arrElementSettings = $arrBlockSettings[0];
+                if (is_array($arrElementSettings)) {
+                    foreach ($arrElementSettings as $columnKey => $varValue) {
+                        if ($varValue) {
+                            $arrConfiguredClasses[] = sprintf($arrConfigData['config']['block-config'][$columnKey]['block-class'], $varValue);
+                        }
+                    }
+                }
+            }
+        }
+
+        if (($GLOBALS['TL_CONFIG']['dmaSimpleGrid_useAdditionalRowClasses'] ?? false)
+            && ($arrConfigData['config']['additional-classes']['row'] ?? false)
+            && ($arrTemplateData['dma_simplegrid_additionalrowclasses'] ?? false)
+        ) {
+            foreach (StringUtil::deserialize($arrTemplateData['dma_simplegrid_additionalrowclasses'], true) as $strClassKey) {
+                $arrConfiguredClasses[] = $strClassKey;
+            }
+        }
+
+        if ($arrConfigData['config']['row-class'] ?? false) {
+            ArrayUtil::arrayInsert($arrConfiguredClasses, 0, $arrConfigData['config']['row-class']);
+        }
+
+        return str_replace(' ^', '', implode(' ', $arrConfiguredClasses));
+    }
+
+    public static function getSimpleGridInfoText($arrRow): string
     {
         if (!isset(static::$arrCache['grid'])) {
             self::initialize();
         }
 
-        $strGridInfo = '';
-
         if (($arrRow['dma_simplegrid_columnsettings'] ?? false) || ($arrRow['dma_simplegrid_additionalwrapperclasses'] ?? false)) {
-            $strGridInfo .= self::getColumnsShowString($arrRow);
+            return self::getColumnsShowString($arrRow);
         }
 
+        return '';
+    }
+
+    public static function getSimpleGridInfos($arrRow): string
+    {
+        $strGridInfo = self::getSimpleGridInfoText($arrRow);
+
         if ($strGridInfo !== '') {
+            $strGridInfo = StringUtil::specialchars($strGridInfo);
             $strGridInfo = '<a href="#" class="tl_gray" style="padding-right:10px; white-space:nowrap; max-width:200px; display:inline-block; overflow:hidden; text-overflow:ellipsis;" title="' . $strGridInfo .'" onclick="return false;">' . $strGridInfo . '</a>';
         }
 
@@ -226,7 +284,7 @@ class DmaSimpleGrid
 
         $arrColumnsSetting = [];
 
-        if (static::$arrCache['grid']['config']['block-config']) {
+        if (static::$arrCache['grid']['config']['block-config'] ?? false) {
             foreach (static::$arrCache['grid']['config']['block-config'] as $configName => $arrColumnConfig) {
                 $arrColumnsSetting[$configName] = [
                     'label' => $arrColumnConfig['name'],
@@ -240,7 +298,12 @@ class DmaSimpleGrid
         return $arrColumnsSetting;
     }
 
-    public static function columnsSelectCallback(Widget $widget = null): array
+    public static function columnsSelectCallback(?Widget $widget = null): array
+    {
+        return self::getColumnFields($widget !== null ? $widget->dataContainer->field : '');
+    }
+
+    public static function getColumnFields(string $field): array
     {
         if (!isset(static::$arrCache['grid'])) {
             self::initialize();
@@ -253,30 +316,36 @@ class DmaSimpleGrid
                 $options = [];
 
                 // Add the hide option for column settings
-                if ($widget !== null && $widget->dataContainer->field === 'dma_simplegrid_columnsettings' && isset($arrColumnConfig['hide-class'])) {
+                if ($field === 'dma_simplegrid_columnsettings' && isset($arrColumnConfig['hide-class'])) {
                     $options['hide'] = &$GLOBALS['TL_LANG']['MSC']['dma_simplegrid_hidden'];
                 }
 
                 // Add the reset/zero option for offset/offset-right/push/pull settings
-                if ($widget !== null && (
-                    ($widget->dataContainer->field === 'dma_simplegrid_offsetsettings' && isset(static::$arrCache['grid']['config']['hasColumnOffsetReset']) && static::$arrCache['grid']['config']['hasColumnOffsetReset'])
-                    || ($widget->dataContainer->field === 'dma_simplegrid_offsetrightsettings' && isset(static::$arrCache['grid']['config']['hasColumnOffsetRightReset']) && static::$arrCache['grid']['config']['hasColumnOffsetRightReset'])
-                    || ($widget->dataContainer->field === 'dma_simplegrid_pushsettings' && isset(static::$arrCache['grid']['config']['hasColumnPushReset']) && static::$arrCache['grid']['config']['hasColumnPushReset'])
-                    || ($widget->dataContainer->field === 'dma_simplegrid_pullsettings' && isset(static::$arrCache['grid']['config']['hasColumnPullReset']) && static::$arrCache['grid']['config']['hasColumnPullReset'])
-                )) {
+                if (
+                    ($field === 'dma_simplegrid_offsetsettings' && isset(static::$arrCache['grid']['config']['hasColumnOffsetReset']) && static::$arrCache['grid']['config']['hasColumnOffsetReset'])
+                    || ($field === 'dma_simplegrid_offsetrightsettings' && isset(static::$arrCache['grid']['config']['hasColumnOffsetRightReset']) && static::$arrCache['grid']['config']['hasColumnOffsetRightReset'])
+                    || ($field === 'dma_simplegrid_pushsettings' && isset(static::$arrCache['grid']['config']['hasColumnPushReset']) && static::$arrCache['grid']['config']['hasColumnPushReset'])
+                    || ($field === 'dma_simplegrid_pullsettings' && isset(static::$arrCache['grid']['config']['hasColumnPullReset']) && static::$arrCache['grid']['config']['hasColumnPullReset'])
+                ) {
                     $options['reset'] = '0 (reset)';
                 }
 
                 // Add the column sizes
-                foreach (static::$arrCache['grid']['config']['columns-sizes'] as $column) {
-                    $options[$column] = $column;
+                foreach (static::$arrCache['grid']['config']['columns-sizes'] as $group => $column) {
+                    if (is_array($column)) {
+                        foreach ($column as $size) {
+                            $options[$group][$size] = $size;
+                        }
+                    } else {
+                        $options[$column] = $column;
+                    }
                 }
 
                 $arrColumnsSetting[$configName] = [
                     'label' => $arrColumnConfig['name'],
                     'inputType' => 'select',
                     'options' => $options,
-                    'eval' => ['includeBlankOption' => true, 'style' => 'width:115px']
+                    'eval' => ['includeBlankOption' => true, 'style' => 'min-width:140px']
                 ];
             }
         }
